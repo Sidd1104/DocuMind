@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import UploadModal from "@/components/UploadModal";
@@ -25,18 +25,54 @@ export default function DetailClient({ doc }) {
   const [customCategory, setCustomCategory] = useState(doc.customCategory || "");
   const [expiryDate, setExpiryDate] = useState(doc.expiryDate ? doc.expiryDate.slice(0, 10) : "");
 
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [reindexing, setReindexing] = useState(false);
+  const [feedback, setFeedback] = useState(null); // { type: "success" | "error", text: string }
+
+  useEffect(() => {
+    setTitle(doc.title);
+    setCategory(doc.category);
+    setSubcategory(doc.subcategory || "");
+    setCustomCategory(doc.customCategory || "");
+    setExpiryDate(doc.expiryDate ? doc.expiryDate.slice(0, 10) : "");
+  }, [doc]);
+
   const selectedCategory = CATEGORIES.find((c) => c.key === category);
+
+  async function patchDocument(payload, successText) {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/documents/${doc.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: "error", text: data.error || "Failed to update document." });
+        return false;
+      }
+      if (successText) setFeedback({ type: "success", text: successText });
+      router.refresh();
+      return true;
+    } catch {
+      setFeedback({ type: "error", text: "Network error while updating document." });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function saveTitle(e) {
     if (e) e.preventDefault();
-    if (!title.trim()) return;
-    await fetch(`/api/documents/${doc.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: title.trim() }),
-    });
-    setEditingTitle(false);
-    router.refresh();
+    if (!title.trim()) {
+      setFeedback({ type: "error", text: "Document title cannot be empty." });
+      return;
+    }
+    const ok = await patchDocument({ title: title.trim() }, "Document title updated.");
+    if (ok) setEditingTitle(false);
   }
 
   function cancelTitle() {
@@ -45,17 +81,19 @@ export default function DetailClient({ doc }) {
   }
 
   async function saveCategory() {
-    await fetch(`/api/documents/${doc.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
+    if (subcategory === "Other" && !customCategory.trim()) {
+      setFeedback({ type: "error", text: "Please enter a custom category name." });
+      return;
+    }
+    const ok = await patchDocument(
+      {
         category,
-        subcategory: subcategory === "Other" ? "" : (subcategory || null),
-        customCategory: subcategory === "Other" ? (customCategory || null) : null,
-      }),
-    });
-    setEditingCategory(false);
-    router.refresh();
+        subcategory: subcategory || null,
+        customCategory: subcategory === "Other" ? customCategory.trim() || null : null,
+      },
+      "Category updated."
+    );
+    if (ok) setEditingCategory(false);
   }
 
   function cancelCategory() {
@@ -66,104 +104,128 @@ export default function DetailClient({ doc }) {
   }
 
   async function saveExpiry() {
-    await fetch(`/api/documents/${doc.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ expiryDate: expiryDate || null }),
-    });
-    router.refresh();
+    await patchDocument({ expiryDate: expiryDate || null }, "Expiry date saved.");
   }
 
   async function togglePin() {
-    await fetch(`/api/documents/${doc.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pinned: !doc.pinned }),
-    });
-    router.refresh();
+    await patchDocument(
+      { pinned: !doc.pinned },
+      !doc.pinned ? "Document pinned to dashboard." : "Document unpinned."
+    );
   }
-
-  const [reindexing, setReindexing] = useState(false);
-  const [reindexMsg, setReindexMsg] = useState("");
 
   async function reindexDoc() {
     setReindexing(true);
-    setReindexMsg("");
+    setFeedback(null);
     try {
       const res = await fetch(`/api/documents/${doc.id}/reindex`, { method: "POST" });
-      const data = await res.json();
-      setReindexing(false);
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setReindexMsg(data.message || "Document successfully re-indexed.");
+        setFeedback({ type: "success", text: data.message || "Document successfully re-indexed." });
         router.refresh();
       } else {
-        setReindexMsg(data.error || "Re-indexing failed.");
+        setFeedback({ type: "error", text: data.error || "Re-indexing failed." });
       }
     } catch {
+      setFeedback({ type: "error", text: "Network error during re-indexing." });
+    } finally {
       setReindexing(false);
-      setReindexMsg("Network error during re-indexing.");
     }
   }
 
   async function deleteDoc() {
+    if (deleting) return;
     if (!confirm("Delete this document and all its versions from your DocuMind vault? This cannot be undone.")) return;
-    await fetch(`/api/documents/${doc.id}`, { method: "DELETE" });
-    router.push("/documents");
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/documents/${doc.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: "error", text: data.error || "Failed to delete document." });
+        setDeleting(false);
+        return;
+      }
+      router.push("/documents");
+      router.refresh();
+    } catch {
+      setFeedback({ type: "error", text: "Network error while deleting document." });
+      setDeleting(false);
+    }
   }
 
   return (
-    <div className="max-w-3xl mx-auto px-8 py-10">
-      <Link href="/documents" className="text-sm text-ink-500 hover:text-navy-900 transition-colors flex items-center gap-1.5">
-        <span>←</span> Back to documents
+    <div className="max-w-3xl mx-auto px-6 sm:px-8 py-10">
+      <Link href="/documents" className="text-sm text-ink-600 hover:text-navy-900 transition-colors flex items-center gap-1.5">
+        <span aria-hidden="true">←</span> Back to documents
       </Link>
 
-      <div className="mt-3 flex items-start justify-between">
-        <div className="flex-1 mr-4">
+      <div className="mt-3 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div className="flex-1 min-w-0">
           {editingTitle ? (
-            <form onSubmit={saveTitle} className="flex items-center gap-2">
+            <form onSubmit={saveTitle} className="flex flex-wrap items-center gap-2">
               <input
                 required
+                aria-label="Document title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="text-xl font-semibold text-navy-950 border border-ink-200 rounded-lg px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-teal-400 w-full max-w-md"
                 maxLength={150}
               />
-              <button type="submit" className="text-xs bg-navy-900 text-white rounded-lg px-3 py-1.5 font-medium hover:bg-navy-800">
-                Save
+              <button
+                type="submit"
+                disabled={saving}
+                className="text-xs bg-navy-900 text-white rounded-lg px-3 py-1.5 font-medium hover:bg-navy-800 disabled:opacity-50"
+              >
+                {saving ? "Saving…" : "Save"}
               </button>
-              <button type="button" onClick={cancelTitle} className="text-xs border border-ink-200 rounded-lg px-2 py-1.5 text-ink-600 hover:bg-ink-50">
+              <button
+                type="button"
+                onClick={cancelTitle}
+                className="text-xs border border-ink-200 rounded-lg px-2 py-1.5 text-ink-600 hover:bg-ink-50"
+              >
                 Cancel
               </button>
             </form>
           ) : (
             <div className="flex items-center gap-2 group">
-              <h1 className="text-2xl font-semibold text-navy-950">{title}</h1>
+              <h1 className="text-2xl font-semibold text-navy-950 break-words">{title}</h1>
               <button
+                type="button"
                 onClick={() => setEditingTitle(true)}
-                className="text-xs text-ink-400 hover:text-teal-700 opacity-0 group-hover:opacity-100 transition-opacity"
+                aria-label="Rename document"
+                className="text-xs text-ink-600 hover:text-teal-800 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
                 title="Rename document"
               >
                 ✎ Rename
               </button>
             </div>
           )}
-          <p className="text-ink-500 text-sm mt-1">
-            {categoryLabel(doc.category)}{doc.subcategory ? ` · ${doc.subcategory === "Other" ? doc.customCategory : doc.subcategory}` : ""}
+          <p className="text-ink-600 text-sm mt-1">
+            {categoryLabel(doc.category)}
+            {doc.subcategory
+              ? ` · ${doc.subcategory === "Other" ? doc.customCategory || "Other" : doc.subcategory}`
+              : ""}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2 shrink-0">
           <button
+            type="button"
             onClick={reindexDoc}
-            disabled={reindexing}
+            disabled={reindexing || saving || deleting}
             className="text-sm border border-ink-200 bg-white text-ink-700 hover:text-navy-950 rounded-lg px-3.5 py-2 hover:bg-ink-50 transition-colors shadow-xs flex items-center gap-1.5 disabled:opacity-50"
             title="Re-extract text and re-index passages"
           >
-            <span className={reindexing ? "animate-spin" : ""}>🔄</span>
+            <span aria-hidden="true" className={reindexing ? "animate-spin" : ""}>🔄</span>
             {reindexing ? "Re-indexing…" : "Re-index"}
           </button>
           <button
+            type="button"
             onClick={togglePin}
-            className={`text-sm border rounded-lg px-3.5 py-2 transition-colors ${
+            disabled={saving || deleting}
+            aria-label={doc.pinned ? `Unpin document ${title}` : `Pin document ${title}`}
+            aria-pressed={doc.pinned}
+            className={`text-sm border rounded-lg px-3.5 py-2 transition-colors disabled:opacity-50 ${
               doc.pinned
                 ? "border-amber-300 bg-amber-50 text-amber-800"
                 : "border-ink-200 bg-white text-ink-700 hover:bg-ink-50"
@@ -182,10 +244,24 @@ export default function DetailClient({ doc }) {
         </div>
       </div>
 
-      {reindexMsg && (
-        <div className="mt-4 p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs font-medium text-teal-900 flex items-center justify-between">
-          <span>{reindexMsg}</span>
-          <button onClick={() => setReindexMsg("")} className="text-teal-700 hover:text-teal-950 font-bold ml-2">✕</button>
+      {feedback && (
+        <div
+          role={feedback.type === "error" ? "alert" : "status"}
+          className={`mt-4 p-3 rounded-lg text-xs font-medium flex items-center justify-between border ${
+            feedback.type === "error"
+              ? "bg-red-50 border-red-200 text-red-700"
+              : "bg-teal-50 border-teal-200 text-teal-900"
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button
+            type="button"
+            aria-label="Dismiss message"
+            onClick={() => setFeedback(null)}
+            className="font-bold ml-2"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -195,6 +271,7 @@ export default function DetailClient({ doc }) {
           {editingCategory ? (
             <div className="flex flex-wrap items-center gap-2">
               <select
+                aria-label="Document category"
                 value={category}
                 onChange={(e) => {
                   setCategory(e.target.value);
@@ -210,6 +287,7 @@ export default function DetailClient({ doc }) {
 
               {selectedCategory && (
                 <select
+                  aria-label="Document subcategory"
                   value={subcategory}
                   onChange={(e) => setSubcategory(e.target.value)}
                   className="text-sm border border-ink-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-teal-400"
@@ -223,46 +301,66 @@ export default function DetailClient({ doc }) {
 
               {subcategory === "Other" && (
                 <input
+                  aria-label="Custom category name"
                   value={customCategory}
                   onChange={(e) => setCustomCategory(e.target.value)}
+                  maxLength={80}
                   className="text-sm border border-ink-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-teal-400"
                   placeholder="Custom name…"
                 />
               )}
 
               <div className="flex items-center gap-2">
-                <button onClick={saveCategory} className="text-sm text-teal-700 font-semibold hover:underline">
-                  Save
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={saveCategory}
+                  className="text-sm text-teal-800 font-semibold hover:underline disabled:opacity-50"
+                >
+                  {saving ? "Saving…" : "Save"}
                 </button>
-                <button onClick={cancelCategory} className="text-sm text-ink-400 hover:text-ink-600">
+                <button type="button" onClick={cancelCategory} className="text-sm text-ink-600 hover:text-ink-800">
                   Cancel
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => setEditingCategory(true)} className="text-sm text-teal-700 font-medium hover:underline text-left">
-              {categoryLabel(doc.category)}{doc.subcategory ? ` · ${doc.subcategory === "Other" ? doc.customCategory : doc.subcategory}` : ""} — edit
+            <button type="button" onClick={() => setEditingCategory(true)} className="text-sm text-teal-800 font-medium hover:underline text-left">
+              {categoryLabel(doc.category)}
+              {doc.subcategory
+                ? ` · ${doc.subcategory === "Other" ? doc.customCategory || "Other" : doc.subcategory}`
+                : ""}{" "}
+              — edit
             </button>
           )}
         </div>
 
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-medium text-ink-700">Expiry date</span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label htmlFor="detail-expiry-date" className="text-sm font-medium text-ink-700">Expiry date</label>
           <div className="flex items-center gap-2">
             <input
+              id="detail-expiry-date"
               type="date"
               value={expiryDate}
               onChange={(e) => setExpiryDate(e.target.value)}
               className="text-sm border border-ink-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-teal-400"
             />
-            <button onClick={saveExpiry} className="text-sm text-teal-700 font-semibold hover:underline">Save</button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={saveExpiry}
+              className="text-sm text-teal-800 font-semibold hover:underline disabled:opacity-50"
+            >
+              Save
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm font-medium text-ink-700">Current file</span>
-          <span className="text-sm text-ink-500">
-            {doc.versions[0]?.originalName} · {formatSize(doc.versions[0]?.fileSize)} · {doc.versions[0]?.pageCount} {doc.versions[0]?.pageCount === 1 ? "page" : "pages"}
+          <span className="text-sm text-ink-600">
+            {doc.versions[0]?.originalName} · {formatSize(doc.versions[0]?.fileSize)} · {doc.versions[0]?.pageCount}{" "}
+            {doc.versions[0]?.pageCount === 1 ? "page" : "pages"}
           </span>
         </div>
       </div>
@@ -270,6 +368,7 @@ export default function DetailClient({ doc }) {
       <div className="mt-6 flex items-center justify-between">
         <h2 className="text-sm font-semibold text-ink-700">Version history</h2>
         <button
+          type="button"
           onClick={() => setUpdateOpen(true)}
           className="text-sm border border-ink-200 bg-white text-navy-950 rounded-lg px-3.5 py-2 hover:bg-ink-50 transition-colors shadow-xs"
         >
@@ -283,25 +382,25 @@ export default function DetailClient({ doc }) {
             href={`/api/documents/${doc.id}/file?version=${v.versionNumber}`}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center justify-between px-5 py-3.5 text-sm hover:bg-teal-50/40 transition-colors group block"
+            className="flex items-center justify-between px-5 py-3.5 text-sm hover:bg-teal-50/40 transition-colors group block gap-3"
             title={`View Version ${v.versionNumber} PDF`}
           >
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-navy-950 group-hover:text-teal-700 transition-colors">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-medium text-navy-950 group-hover:text-teal-800 transition-colors shrink-0">
                 Version {v.versionNumber}
               </span>
               {i === 0 && (
-                <span className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-full px-2 py-0.5 font-medium">
+                <span className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-full px-2 py-0.5 font-medium shrink-0">
                   Current
                 </span>
               )}
-              <span className="text-ink-400 group-hover:text-ink-600 truncate max-w-xs">
+              <span className="text-ink-600 group-hover:text-ink-800 truncate">
                 {v.originalName}
               </span>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-ink-400 text-xs">{formatDate(v.uploadedAt)}</span>
-              <span className="text-xs text-teal-700 opacity-0 group-hover:opacity-100 transition-opacity font-medium">
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="text-ink-600 text-xs">{formatDate(v.uploadedAt)}</span>
+              <span className="text-xs text-teal-800 opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity font-medium">
                 View PDF ↗
               </span>
             </div>
@@ -310,8 +409,13 @@ export default function DetailClient({ doc }) {
       </div>
 
       <div className="mt-10 border-t border-ink-100 pt-6">
-        <button onClick={deleteDoc} className="text-sm text-red-600 hover:text-red-700 hover:underline">
-          Delete document from vault
+        <button
+          type="button"
+          disabled={deleting}
+          onClick={deleteDoc}
+          className="text-sm text-red-600 hover:text-red-700 hover:underline disabled:opacity-50"
+        >
+          {deleting ? "Deleting document…" : "Delete document from vault"}
         </button>
       </div>
 

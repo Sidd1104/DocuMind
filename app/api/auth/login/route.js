@@ -2,15 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword, issueSessionCookie } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimit";
-
-function getClientIp(req) {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    req.ip ||
-    "127.0.0.1"
-  );
-}
+import { getClientIp, readJsonBody } from "@/lib/validation";
 
 export async function POST(req) {
   const ip = getClientIp(req);
@@ -25,12 +17,22 @@ export async function POST(req) {
       }
     );
   }
-  const { email, password } = await req.json();
-  if (!email || !password) {
+
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
+  }
+
+  const { email, password } = parsed.data;
+  if (typeof email !== "string" || !email.trim() || typeof password !== "string" || !password) {
     return NextResponse.json({ error: "Email and password are required." }, { status: 400 });
   }
 
-  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+  const user = await prisma.user.findUnique({
+    where: { email: email.trim().toLowerCase() },
+    select: { id: true, passwordHash: true },
+  });
+
   // Deliberately generic error message — never reveal whether the email exists.
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
     return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });

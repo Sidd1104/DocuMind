@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import AppShell from "@/components/AppShell";
 import DetailClient from "./DetailClient";
 
+export const dynamic = "force-dynamic";
+
 export default async function DocumentDetailPage({ params }) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -21,16 +23,16 @@ export default async function DocumentDetailPage({ params }) {
     subcategory: doc.subcategory,
     customCategory: doc.customCategory,
     pinned: doc.pinned,
-    expiryDate: doc.expiryDate,
-    createdAt: doc.createdAt,
-    updatedAt: doc.updatedAt,
+    expiryDate: doc.expiryDate ? doc.expiryDate.toISOString() : null,
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString(),
     versions: doc.versions.map((v) => ({
       id: v.id,
       versionNumber: v.versionNumber,
       originalName: v.originalName,
       fileSize: v.fileSize,
       pageCount: v.pageCount,
-      uploadedAt: v.uploadedAt,
+      uploadedAt: v.uploadedAt.toISOString(),
     })),
   };
 

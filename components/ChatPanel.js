@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { DocuMindSymbol } from "@/components/DocuMindLogo";
 
 const SUGGESTIONS = [
@@ -9,20 +10,41 @@ const SUGGESTIONS = [
   "What was the total amount in my agreement?",
 ];
 
-export default function ChatPanel({ documentTitles }) {
+export default function ChatPanel({ documents = [], documentTitles = [] }) {
+  const vaultDocs =
+    documents.length > 0
+      ? documents
+      : documentTitles.map((title, idx) => ({ id: `doc-${idx}`, title }));
+
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [chatError, setChatError] = useState("");
+  const [clearing, setClearing] = useState(false);
   const bottomRef = useRef(null);
 
+  async function loadHistory() {
+    setLoadingHistory(true);
+    setHistoryError("");
+    try {
+      const res = await fetch("/api/chat");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setHistoryError(data.error || "Unable to load conversation history.");
+        return;
+      }
+      setMessages(data.messages || []);
+    } catch {
+      setHistoryError("Network error while loading conversation history.");
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
+
   useEffect(() => {
-    fetch("/api/chat")
-      .then((r) => r.json())
-      .then((data) => {
-        setMessages(data.messages || []);
-        setLoadingHistory(false);
-      });
+    loadHistory();
   }, []);
 
   useEffect(() => {
@@ -33,81 +55,136 @@ export default function ChatPanel({ documentTitles }) {
     const content = (text ?? input).trim();
     if (!content || loading) return;
     setInput("");
-    setMessages((prev) => [...prev, { role: "user", content, sources: [] }]);
+    setChatError("");
+    const tempUserId = `user-${Date.now()}`;
+    setMessages((prev) => [...prev, { id: tempUserId, role: "user", content, sources: [] }]);
     setLoading(true);
 
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: content }),
-    });
-    const data = await res.json();
-    setLoading(false);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: content }),
+      });
+      const data = await res.json().catch(() => ({}));
 
-    if (!res.ok) {
+      if (!res.ok) {
+        const errMsg = data.error || "Something went wrong while contacting DocuMind AI.";
+        setChatError(errMsg);
+        setMessages((prev) => [
+          ...prev,
+          { id: `err-${Date.now()}`, role: "assistant", content: errMsg, sources: [], isError: true },
+        ]);
+        return;
+      }
+
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: data.error || "Something went wrong.", sources: [] },
+        {
+          id: `asst-${Date.now()}`,
+          role: "assistant",
+          content: data.answer,
+          sources: data.sources || [],
+          provider: data.provider,
+        },
       ]);
-      return;
+    } catch {
+      const errMsg = "Network connection failed. Please check your connection and try again.";
+      setChatError(errMsg);
+      setMessages((prev) => [
+        ...prev,
+        { id: `err-${Date.now()}`, role: "assistant", content: errMsg, sources: [], isError: true },
+      ]);
+    } finally {
+      setLoading(false);
     }
-    setMessages((prev) => [
-      ...prev,
-      { role: "assistant", content: data.answer, sources: data.sources || [], provider: data.provider },
-    ]);
   }
 
   async function clearChat() {
-    if (!messages.length) return;
+    if (!messages.length || clearing) return;
     if (!confirm("Clear your conversation history with DocuMind AI?")) return;
-    await fetch("/api/chat", { method: "DELETE" });
-    setMessages([]);
+    setClearing(true);
+    setChatError("");
+    try {
+      const res = await fetch("/api/chat", { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setChatError(data.error || "Failed to clear conversation history.");
+        return;
+      }
+      setMessages([]);
+    } catch {
+      setChatError("Network error while clearing conversation history.");
+    } finally {
+      setClearing(false);
+    }
   }
 
   return (
     <div className="h-screen flex bg-ink-50">
-      <div className="flex-1 flex flex-col max-w-3xl mx-auto w-full px-6">
-        <div className="py-6 border-b border-ink-100 flex items-center justify-between">
+      <div className="flex-1 flex flex-col max-w-3xl mx-auto w-full px-4 sm:px-6 min-w-0">
+        <div className="py-5 sm:py-6 border-b border-ink-100 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <DocuMindSymbol className="w-5 h-5" id="chat-header-symbol" />
               <h1 className="text-lg font-semibold text-navy-950">DocuMind AI</h1>
             </div>
-            <p className="text-sm text-ink-500 mt-0.5">
+            <p className="text-sm text-ink-600 mt-0.5">
               Grounded exclusively in your uploaded documents with cited sources.
             </p>
           </div>
           <div className="flex items-center gap-2">
             {messages.length > 0 && (
               <button
+                type="button"
                 onClick={clearChat}
-                className="text-xs text-ink-500 hover:text-red-600 transition-colors px-2.5 py-1 rounded-md hover:bg-ink-100 cursor-pointer"
+                disabled={clearing}
+                className="text-xs text-ink-600 hover:text-red-600 transition-colors px-2.5 py-1 rounded-md hover:bg-ink-100 cursor-pointer disabled:opacity-50"
                 title="Clear conversation history"
               >
-                Clear chat
+                {clearing ? "Clearing…" : "Clear chat"}
               </button>
             )}
-            <span className="text-xs font-medium text-teal-700 bg-teal-50 border border-teal-100 rounded-full px-3 py-1">
+            <span className="text-xs font-medium text-teal-800 bg-teal-50 border border-teal-100 rounded-full px-3 py-1">
               Private & Isolated
             </span>
           </div>
         </div>
 
+        {chatError && (
+          <div role="alert" className="mt-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-center justify-between">
+            <span>{chatError}</span>
+            <button type="button" aria-label="Dismiss error" onClick={() => setChatError("")} className="font-bold ml-2">✕</button>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto py-6 space-y-5">
           {loadingHistory ? (
-            <p className="text-sm text-ink-400">Loading conversation history…</p>
+            <p className="text-sm text-ink-600">Loading conversation history…</p>
+          ) : historyError ? (
+            <div role="alert" className="bg-red-50 border border-red-200 rounded-xl2 p-5 text-center space-y-3">
+              <p className="text-sm text-red-700">{historyError}</p>
+              <button
+                type="button"
+                onClick={loadHistory}
+                className="text-xs font-semibold bg-navy-900 text-white px-4 py-2 rounded-lg hover:bg-navy-800"
+              >
+                Retry
+              </button>
+            </div>
           ) : messages.length === 0 ? (
-            <div className="text-center py-16">
+            <div className="text-center py-12 sm:py-16">
               <div className="mx-auto w-14 h-14 rounded-2xl bg-white shadow-soft border border-ink-100 flex items-center justify-center mb-4">
                 <DocuMindSymbol className="w-8 h-8" id="chat-empty-symbol" />
               </div>
               <h2 className="font-semibold text-navy-950 text-base">Ask DocuMind anything</h2>
-              <p className="text-ink-400 text-sm mt-1 mb-6 max-w-sm mx-auto">
+              <p className="text-ink-600 text-sm mt-1 mb-6 max-w-sm mx-auto">
                 Ask questions about terms, dates, amounts, policy numbers, or clauses in your vault.
               </p>
               <div className="flex flex-col items-center gap-2">
                 {SUGGESTIONS.map((s) => (
                   <button
+                    type="button"
                     key={s}
                     onClick={() => send(s)}
                     className="text-sm text-teal-800 bg-teal-50/80 hover:bg-teal-100 border border-teal-100 rounded-full px-4 py-2 transition-colors"
@@ -118,14 +195,14 @@ export default function ChatPanel({ documentTitles }) {
               </div>
             </div>
           ) : (
-            messages.map((m, i) => <MessageBubble key={i} message={m} />)
+            messages.map((m, i) => <MessageBubble key={m.id || `msg-${i}`} message={m} />)
           )}
           {loading && (
             <div className="flex justify-start">
               <div className="bg-white border border-ink-100 rounded-xl2 px-4 py-3 text-sm shadow-soft flex items-center gap-2.5">
-                <DocuMindSymbol className="w-4 h-4 animate-spin text-teal-600" id="chat-loading-symbol" style={{ animationDuration: "3s" }} />
+                <DocuMindSymbol className="w-4 h-4 animate-spin text-teal-700" id="chat-loading-symbol" style={{ animationDuration: "3s" }} />
                 <span className="text-xs text-ink-600 font-medium">DocuMind is thinking…</span>
-                <span className="flex gap-1 items-center">
+                <span className="flex gap-1 items-center" aria-hidden="true">
                   <span className="w-1.5 h-1.5 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
                   <span className="w-1.5 h-1.5 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
                   <span className="w-1.5 h-1.5 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
@@ -144,12 +221,15 @@ export default function ChatPanel({ documentTitles }) {
           className="py-5 border-t border-ink-100 flex gap-2"
         >
           <input
+            aria-label="Ask DocuMind about your documents"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            maxLength={2000}
             placeholder="Ask DocuMind about your documents…"
-            className="flex-1 text-sm bg-white border border-ink-200 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-teal-400 focus:border-teal-500 shadow-xs"
+            className="flex-1 text-sm bg-white border border-ink-200 rounded-lg px-4 py-3 text-navy-950 placeholder:text-ink-600 focus:outline-none focus:ring-2 focus:ring-teal-400 focus:border-teal-500 shadow-xs"
           />
           <button
+            type="submit"
             disabled={loading || !input.trim()}
             className="rounded-lg bg-navy-900 hover:bg-navy-800 disabled:opacity-50 text-white text-sm font-medium px-5 transition-all shadow-soft"
           >
@@ -158,23 +238,36 @@ export default function ChatPanel({ documentTitles }) {
         </form>
       </div>
 
-      <aside className="w-64 shrink-0 border-l border-ink-100 bg-white px-5 py-6 hidden lg:block">
+      <aside aria-label="Vault Documents" className="w-64 shrink-0 border-l border-ink-100 bg-white px-5 py-6 hidden lg:flex lg:flex-col">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-400">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-600">
             Vault Documents
           </h2>
-          <span className="text-xs text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full font-medium">
-            {documentTitles.length}
+          <span className="text-xs text-teal-800 bg-teal-50 px-2 py-0.5 rounded-full font-medium">
+            {vaultDocs.length}
           </span>
         </div>
-        {documentTitles.length === 0 ? (
-          <p className="text-sm text-ink-400">No documents in vault yet.</p>
+        {vaultDocs.length === 0 ? (
+          <p className="text-sm text-ink-600">No documents in vault yet.</p>
         ) : (
-          <ul className="space-y-2">
-            {documentTitles.map((t) => (
-              <li key={t} className="text-sm text-ink-700 truncate flex items-center gap-2">
-                <span className="text-teal-600 text-xs">📄</span>
-                <span className="truncate">{t}</span>
+          <ul className="space-y-2 overflow-y-auto flex-1 pr-1">
+            {vaultDocs.map((doc) => (
+              <li key={doc.id} className="text-sm text-ink-700 truncate">
+                {doc.id.startsWith("doc-") ? (
+                  <span className="flex items-center gap-2 truncate">
+                    <span aria-hidden="true" className="text-teal-800 text-xs">📄</span>
+                    <span className="truncate">{doc.title}</span>
+                  </span>
+                ) : (
+                  <Link
+                    href={`/documents/${doc.id}`}
+                    className="flex items-center gap-2 truncate hover:text-teal-800 transition-colors"
+                    title={doc.title}
+                  >
+                    <span aria-hidden="true" className="text-teal-800 text-xs">📄</span>
+                    <span className="truncate">{doc.title}</span>
+                  </Link>
+                )}
               </li>
             ))}
           </ul>
@@ -270,17 +363,17 @@ function MarkdownRenderer({ content }) {
 
     if (line.startsWith("### ")) {
       elements.push(
-        <h4 key={`h4-${idx}`} className="font-semibold text-navy-950 text-sm mt-2 mb-1">
+        <h3 key={`h3-${idx}`} className="font-semibold text-navy-950 text-sm mt-2 mb-1">
           {formatInline(line.slice(4))}
-        </h4>
+        </h3>
       );
       return;
     }
     if (line.startsWith("## ")) {
       elements.push(
-        <h3 key={`h3-${idx}`} className="font-semibold text-navy-950 text-base mt-3 mb-1">
+        <h2 key={`h2-${idx}`} className="font-semibold text-navy-950 text-base mt-3 mb-1">
           {formatInline(line.slice(3))}
-        </h3>
+        </h2>
       );
       return;
     }
@@ -320,6 +413,8 @@ function MessageBubble({ message }) {
           className={`rounded-xl2 px-4 py-3 text-sm leading-relaxed ${
             isUser
               ? "bg-navy-900 text-white shadow-soft"
+              : message.isError
+              ? "bg-red-50 border border-red-200 text-red-800 shadow-soft"
               : "bg-white border border-ink-100 text-navy-950 shadow-soft"
           }`}
         >
@@ -332,31 +427,29 @@ function MessageBubble({ message }) {
               const pageNum = s.page || s.pageNumber || 1;
               return (
                 <a
-                  key={idx}
+                  key={`${s.documentId}-${pageNum}-${idx}`}
                   href={`/api/documents/${s.documentId}/file#page=${pageNum}`}
                   target="_blank"
                   rel="noreferrer"
                   title={`Open ${docTitle} at page ${pageNum}`}
                   className="text-xs text-ink-700 bg-white hover:bg-teal-50 border border-teal-200 hover:border-teal-400 rounded-full px-3 py-1 shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer group"
                 >
-                  <span className="text-teal-600">📄</span>
+                  <span aria-hidden="true" className="text-teal-800">📄</span>
                   <span className="font-medium text-navy-900 group-hover:text-teal-900 truncate max-w-[200px]">
                     {docTitle}
                   </span>
-                  <span className="text-ink-400 group-hover:text-teal-700 font-medium">· p.{pageNum} ↗</span>
+                  <span className="text-ink-600 group-hover:text-teal-800 font-medium">· p.{pageNum} ↗</span>
                 </a>
               );
             })}
           </div>
         )}
-        {!isUser && message.provider && (
-          <p className="mt-1.5 text-[11px] text-ink-400 px-1 select-none">
+        {!isUser && message.provider && message.provider !== "none" && (
+          <p className="mt-1.5 text-[11px] text-ink-600 px-1 select-none">
             {message.provider === "claude"
               ? "via Claude"
               : message.provider === "gemini"
               ? "via Gemini fallback"
-              : message.provider === "grounded-guardrail"
-              ? "grounded guardrail"
               : `via ${message.provider}`}
           </p>
         )}

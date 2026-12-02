@@ -15,19 +15,24 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     setLoading(true);
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    const data = await res.json();
-    setLoading(false);
-    if (!res.ok) {
-      setError(data.error || "Something went wrong.");
-      return;
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Something went wrong.");
+        return;
+      }
+      router.push("/dashboard");
+      router.refresh();
+    } catch {
+      setError("Network error. Please check your connection and try again.");
+    } finally {
+      setLoading(false);
     }
-    router.push("/dashboard");
-    router.refresh();
   }
 
   return (
@@ -37,7 +42,7 @@ export default function LoginPage() {
       footer={
         <>
           New to DocuMind?{" "}
-          <Link href="/signup" className="text-teal-700 font-medium hover:underline">
+          <Link href="/signup" className="text-teal-800 font-medium hover:underline">
             Create your vault
           </Link>
         </>
@@ -45,8 +50,9 @@ export default function LoginPage() {
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-ink-700 mb-1">Email</label>
+          <label htmlFor="login-email" className="block text-sm font-medium text-ink-700 mb-1">Email</label>
           <input
+            id="login-email"
             required
             type="email"
             value={form.email}
@@ -57,12 +63,13 @@ export default function LoginPage() {
         </div>
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-sm font-medium text-ink-700">Password</label>
-            <Link href="/forgot-password" className="text-xs text-teal-700 hover:underline">
+            <label htmlFor="login-password" className="block text-sm font-medium text-ink-700">Password</label>
+            <Link href="/forgot-password" className="text-xs text-teal-800 hover:underline">
               Forgot password?
             </Link>
           </div>
           <input
+            id="login-password"
             required
             type="password"
             value={form.password}
@@ -71,7 +78,7 @@ export default function LoginPage() {
             placeholder="Your password"
           />
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
         <button
           disabled={loading}
           className="w-full rounded-lg bg-navy-900 hover:bg-navy-800 disabled:opacity-60 text-white text-sm font-medium py-2.5 transition-colors shadow-soft"

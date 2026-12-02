@@ -1,9 +1,49 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { retrieveTopChunks } from "@/lib/rag";
+import { getQuerySearchRoots, retrieveTopChunks, tokenize } from "@/lib/rag";
 import { generateGroundedAnswer } from "@/lib/llm";
 import { checkRateLimit } from "@/lib/rateLimit";
+import { MAX_CHAT_MESSAGE_LENGTH, readJsonBody } from "@/lib/validation";
+
+function safeParseSources(sourcesJson) {
+  if (!sourcesJson) return [];
+  try {
+    const parsed = JSON.parse(sourcesJson);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Expands short follow-up questions containing coreference pronouns ("it", "that", "its", etc.)
+ * using keywords and cited document titles from the immediately preceding turn only,
+ * preventing unrelated historical topics from contaminating retrieval.
+ */
+export function buildRetrievalQuery(currentMessage, recentHistory) {
+  const clean = currentMessage.trim();
+  const hasPronounOrFollowUp =
+    /\b(it|its|that|this|they|them|their|those|these|same|above|also|more|else|what about|how about)\b/i.test(
+      clean
+    );
+
+  if (!hasPronounOrFollowUp || !Array.isArray(recentHistory) || recentHistory.length === 0) {
+    return clean;
+  }
+
+  const lastUserMsg = [...recentHistory].reverse().find((m) => m.role === "user");
+  const lastAssistantMsg = [...recentHistory].reverse().find((m) => m.role === "assistant");
+  const lastSources = lastAssistantMsg ? safeParseSources(lastAssistantMsg.sourcesJson) : [];
+  const docTitleHints = lastSources
+    .map((s) => s.documentTitle || s.docTitle)
+    .filter(Boolean)
+    .join(" ");
+
+  const contextTokens = tokenize(`${lastUserMsg?.content || ""} ${docTitleHints}`).slice(0, 6);
+  if (contextTokens.length === 0) return clean;
+  return `${clean} ${contextTokens.join(" ")}`;
+}
 
 export async function GET() {
   const user = await requireUser().catch(() => null);
@@ -16,7 +56,7 @@ export async function GET() {
   return NextResponse.json({
     messages: messages.map((m) => ({
       ...m,
-      sources: m.sourcesJson ? JSON.parse(m.sourcesJson) : [],
+      sources: safeParseSources(m.sourcesJson),
     })),
   });
 }
@@ -39,7 +79,11 @@ export async function POST(req) {
   if (!allowed) {
     const waitMins = Math.ceil(resetMs / 60000);
     return NextResponse.json(
-      { error: `Chat rate limit reached (max 20 messages per 10 minutes). Please wait ${waitMins} minute${waitMins === 1 ? "" : "s"}.` },
+      {
+        error: `Chat rate limit reached (max 20 messages per 10 minutes). Please wait ${waitMins} minute${
+          waitMins === 1 ? "" : "s"
+        }.`,
+      },
       {
         status: 429,
         headers: { "Retry-After": Math.ceil(resetMs / 1000).toString() },
@@ -47,13 +91,35 @@ export async function POST(req) {
     );
   }
 
-  const { message } = await req.json();
-  if (!message || !message.trim()) {
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
+  }
+
+  const { message } = parsed.data;
+  if (typeof message !== "string" || !message.trim()) {
     return NextResponse.json({ error: "Message is required." }, { status: 400 });
   }
 
+  const cleanMessage = message.trim();
+  if (cleanMessage.length > MAX_CHAT_MESSAGE_LENGTH) {
+    return NextResponse.json(
+      { error: `Message must be ${MAX_CHAT_MESSAGE_LENGTH} characters or fewer.` },
+      { status: 400 }
+    );
+  }
+
+  // Fetch recent turns for conversational continuity before saving the new turn.
+  const recentDesc = await prisma.chatMessage.findMany({
+    where: { userId: user.id },
+    orderBy: { createdAt: "desc" },
+    take: 6,
+    select: { role: true, content: true, sourcesJson: true },
+  });
+  const recentHistory = recentDesc.reverse();
+
   await prisma.chatMessage.create({
-    data: { userId: user.id, role: "user", content: message },
+    data: { userId: user.id, role: "user", content: cleanMessage },
   });
 
   // Retrieval is scoped to this user's documents AND to each document's
@@ -62,22 +128,47 @@ export async function POST(req) {
     where: { userId: user.id, currentVersionId: { not: null } },
     select: { id: true, title: true, currentVersionId: true },
   });
-  const versionToTitle = new Map(documents.map((d) => [d.currentVersionId, d.title]));
 
-  const chunks = await prisma.chunk.findMany({
-    where: {
+  let topChunks = [];
+  const retrievalQuery = buildRetrievalQuery(cleanMessage, recentHistory);
+  const searchRoots = getQuerySearchRoots(retrievalQuery);
+
+  if (documents.length > 0 && searchRoots.length > 0) {
+    const versionToTitle = new Map(documents.map((d) => [d.currentVersionId, d.title]));
+    const activeVersionIds = documents.map((d) => d.currentVersionId);
+
+    // Pre-filter candidate chunks in SQLite using extracted query roots/synonyms
+    // so unrelated chunks do not need to be loaded into Node.js memory.
+    const candidateWhere = {
       userId: user.id,
-      documentVersionId: { in: documents.map((d) => d.currentVersionId) },
-    },
+      documentVersionId: { in: activeVersionIds },
+      OR: searchRoots.slice(0, 12).map((root) => ({ text: { contains: root } })),
+    };
+
+    const chunks = await prisma.chunk.findMany({
+      where: candidateWhere,
+      select: {
+        id: true,
+        documentId: true,
+        documentVersionId: true,
+        pageNumber: true,
+        chunkIndex: true,
+        text: true,
+      },
+    });
+
+    const enrichedChunks = chunks.map((c) => ({
+      ...c,
+      documentTitle: versionToTitle.get(c.documentVersionId) || "Document",
+    }));
+
+    topChunks = retrieveTopChunks(retrievalQuery, enrichedChunks, 5);
+  }
+
+  const { text, provider, error } = await generateGroundedAnswer(cleanMessage, topChunks, {
+    userName: user.name,
+    history: recentHistory.map((m) => ({ role: m.role, content: m.content })),
   });
-
-  const enrichedChunks = chunks.map((c) => ({
-    ...c,
-    documentTitle: versionToTitle.get(c.documentVersionId) || "Document",
-  }));
-
-  const topChunks = retrieveTopChunks(message, enrichedChunks, 5);
-  const { text, provider, error } = await generateGroundedAnswer(message, topChunks, { userName: user.name });
 
   const sources = topChunks.map((c) => ({
     documentId: c.documentId,

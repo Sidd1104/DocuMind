@@ -16,22 +16,33 @@ export default function SignupPage() {
     e.preventDefault();
     setError("");
     setIsExistingEmail(false);
-    setLoading(true);
-    const res = await fetch("/api/auth/signup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    const data = await res.json();
-    setLoading(false);
-    if (!res.ok) {
-      const isExisting = res.status === 409 || data.error?.toLowerCase().includes("already exists");
-      setIsExistingEmail(Boolean(isExisting));
-      setError(data.error || "Something went wrong.");
+
+    if (form.password.length < 8) {
+      setError("Password must be at least 8 characters.");
       return;
     }
-    router.push("/dashboard");
-    router.refresh();
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const isExisting = res.status === 409 || data.error?.toLowerCase().includes("already exists");
+        setIsExistingEmail(Boolean(isExisting));
+        setError(data.error || "Something went wrong.");
+        return;
+      }
+      router.push("/dashboard");
+      router.refresh();
+    } catch {
+      setError("Network error. Please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -41,7 +52,7 @@ export default function SignupPage() {
       footer={
         <>
           Already have a DocuMind account?{" "}
-          <Link href="/login" className="text-teal-700 font-medium hover:underline">
+          <Link href="/login" className="text-teal-800 font-medium hover:underline">
             Log in
           </Link>
         </>
@@ -49,8 +60,9 @@ export default function SignupPage() {
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-ink-700 mb-1">Full name</label>
+          <label htmlFor="signup-name" className="block text-sm font-medium text-ink-700 mb-1">Full name</label>
           <input
+            id="signup-name"
             required
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -59,8 +71,9 @@ export default function SignupPage() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-ink-700 mb-1">Email</label>
+          <label htmlFor="signup-email" className="block text-sm font-medium text-ink-700 mb-1">Email</label>
           <input
+            id="signup-email"
             required
             type="email"
             value={form.email}
@@ -70,8 +83,9 @@ export default function SignupPage() {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-ink-700 mb-1">Password</label>
+          <label htmlFor="signup-password" className="block text-sm font-medium text-ink-700 mb-1">Password</label>
           <input
+            id="signup-password"
             required
             type="password"
             minLength={8}

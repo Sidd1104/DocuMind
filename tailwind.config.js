@@ -58,8 +58,15 @@ module.exports = {
         sans: ["ui-sans-serif", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"],
       },
       boxShadow: {
+        xs: "0 1px 2px rgba(7, 26, 61, 0.04)",
         soft: "0 1px 3px rgba(7, 26, 61, 0.05), 0 8px 24px -6px rgba(7, 26, 61, 0.08)",
         glow: "0 0 20px -3px rgba(22, 184, 176, 0.25)",
+      },
+      backdropBlur: {
+        xs: "2px",
+      },
+      borderWidth: {
+        3: "3px",
       },
       borderRadius: {
         xl2: "1.25rem",

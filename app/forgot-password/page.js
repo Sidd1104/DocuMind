@@ -49,7 +49,7 @@ export default function ForgotPasswordPage() {
       footer={
         <>
           Remembered your password?{" "}
-          <Link href="/login" className="text-teal-700 font-medium hover:underline">
+          <Link href="/login" className="text-teal-800 font-medium hover:underline">
             Back to login
           </Link>
         </>
@@ -57,8 +57,9 @@ export default function ForgotPasswordPage() {
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-ink-700 mb-1">Account Email</label>
+          <label htmlFor="forgot-email" className="block text-sm font-medium text-ink-700 mb-1">Account Email</label>
           <input
+            id="forgot-email"
             required
             type="email"
             value={email}
@@ -68,16 +69,16 @@ export default function ForgotPasswordPage() {
           />
         </div>
 
-        {error && <p className="text-sm text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
-        {success && <p className="text-sm text-emerald-800 bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">{success}</p>}
+        {error && <p role="alert" className="text-sm text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
+        {success && <p role="status" className="text-sm text-emerald-800 bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">{success}</p>}
 
         {devResetUrl && (
           <div className="bg-teal-50 border border-teal-200 p-3 rounded-lg text-xs text-teal-900 space-y-1.5">
             <p className="font-semibold">Development Testing Helper:</p>
-            <p className="text-ink-600">SMTP email provider is not active in this development environment. Use the link below to test the reset flow:</p>
+            <p className="text-ink-600">Email provider is not configured in this development environment. Use the link below to test the reset flow:</p>
             <Link
               href={devResetUrl}
-              className="inline-block mt-1 font-semibold text-teal-700 hover:text-teal-900 underline"
+              className="inline-block mt-1 font-semibold text-teal-800 hover:text-teal-900 underline"
             >
               Open Password Reset Form ↗
             </Link>

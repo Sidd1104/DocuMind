@@ -24,7 +24,10 @@ export async function GET(req, { params }) {
   let version = doc.versions[0];
 
   if (versionParam) {
-    const targetVersion = parseInt(versionParam, 10);
+    const targetVersion = Number(versionParam);
+    if (!Number.isInteger(targetVersion) || targetVersion < 1) {
+      return NextResponse.json({ error: "Invalid version parameter" }, { status: 400 });
+    }
     const matched = doc.versions.find((v) => v.versionNumber === targetVersion);
     if (!matched) {
       return NextResponse.json({ error: "Version not found" }, { status: 404 });

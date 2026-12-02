@@ -67,7 +67,7 @@ function ResetPasswordForm() {
         </p>
         <Link
           href="/forgot-password"
-          className="inline-block text-sm font-medium text-teal-700 hover:underline"
+          className="inline-block text-sm font-medium text-teal-800 hover:underline"
         >
           Request a new reset link
         </Link>
@@ -78,8 +78,9 @@ function ResetPasswordForm() {
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <div>
-        <label className="block text-sm font-medium text-ink-700 mb-1">New Password</label>
+        <label htmlFor="reset-password" className="block text-sm font-medium text-ink-700 mb-1">New Password</label>
         <input
+          id="reset-password"
           required
           type="password"
           value={password}
@@ -90,8 +91,9 @@ function ResetPasswordForm() {
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-ink-700 mb-1">Confirm New Password</label>
+        <label htmlFor="reset-confirm-password" className="block text-sm font-medium text-ink-700 mb-1">Confirm New Password</label>
         <input
+          id="reset-confirm-password"
           required
           type="password"
           value={confirmPassword}
@@ -101,8 +103,8 @@ function ResetPasswordForm() {
         />
       </div>
 
-      {error && <p className="text-sm text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
-      {success && <p className="text-sm text-emerald-800 bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">{success}</p>}
+      {error && <p role="alert" className="text-sm text-red-600 bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
+      {success && <p role="status" className="text-sm text-emerald-800 bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">{success}</p>}
 
       <button
         disabled={loading || Boolean(success)}
@@ -122,13 +124,13 @@ export default function ResetPasswordPage() {
       footer={
         <>
           Remember your password?{" "}
-          <Link href="/login" className="text-teal-700 font-medium hover:underline">
+          <Link href="/login" className="text-teal-800 font-medium hover:underline">
             Back to login
           </Link>
         </>
       }
     >
-      <Suspense fallback={<p className="text-sm text-ink-400 text-center py-4">Loading reset form…</p>}>
+      <Suspense fallback={<p className="text-sm text-ink-600 text-center py-4">Loading reset form…</p>}>
         <ResetPasswordForm />
       </Suspense>
     </AuthShell>

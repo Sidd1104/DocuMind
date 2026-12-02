@@ -8,61 +8,77 @@ datasource db {
 }
 
 model User {
-  id           String     @id @default(uuid())
+  id           String        @id @default(uuid())
   name         String
-  email        String     @unique
+  email        String        @unique
   passwordHash String
-  createdAt    DateTime   @default(now())
+  createdAt    DateTime      @default(now())
   documents    Document[]
+  chunks       Chunk[]
   messages     ChatMessage[]
 }
 
 model Document {
-  id                String            @id @default(uuid())
-  userId            String
-  user              User              @relation(fields: [userId], references: [id])
-  title             String
-  category          String
-  subcategory       String?
-  customCategory    String?
-  pinned            Boolean           @default(false)
-  expiryDate        DateTime?
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
-  currentVersionId  String?
-  versions          DocumentVersion[]
+  id               String            @id @default(uuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title            String
+  category         String
+  subcategory      String?
+  customCategory   String?
+  pinned           Boolean           @default(false)
+  expiryDate       DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  currentVersionId String?
+  versions         DocumentVersion[]
+  chunks           Chunk[]
+
+  @@index([userId, updatedAt])
+  @@index([userId, pinned])
+  @@index([userId, expiryDate])
 }
 
 model DocumentVersion {
-  id           String    @id @default(uuid())
-  documentId   String
-  document     Document  @relation(fields: [documentId], references: [id])
+  id            String   @id @default(uuid())
+  documentId    String
+  document      Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
   versionNumber Int
-  filePath     String
-  originalName String
-  fileSize     Int
-  pageCount    Int
-  uploadedAt   DateTime  @default(now())
-  chunks       Chunk[]
+  filePath      String
+  originalName  String
+  fileSize      Int
+  pageCount     Int
+  uploadedAt    DateTime @default(now())
+  chunks        Chunk[]
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, versionNumber])
 }
 
 model Chunk {
   id                String          @id @default(uuid())
   userId            String
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   documentId        String
+  document          Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
   documentVersionId String
-  documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id])
+  documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
   pageNumber        Int
   chunkIndex        Int
   text              String
+
+  @@index([userId, documentVersionId])
+  @@index([documentId])
 }
 
 model ChatMessage {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  role      String
-  content   String
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        String
+  content     String
   sourcesJson String?
-  createdAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
 }

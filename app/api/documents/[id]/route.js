@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
-import fs from "fs/promises";
-import path from "path";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { removeStoredPdf } from "@/lib/ingestion";
+import {
+  isValidCategoryKey,
+  MAX_CUSTOM_CATEGORY_LENGTH,
+  MAX_TITLE_LENGTH,
+  parseOptionalExpiryDate,
+  readJsonBody,
+} from "@/lib/validation";
 
-const UPLOAD_DIR = path.join(process.cwd(), "uploads");
-
-// Fetches a document and throws (404-equivalent) unless it belongs to `user`.
+// Fetches a document and returns null unless it belongs to `userId`.
 // Every handler below calls this first — ownership is never assumed from the URL.
 async function getOwnedDocument(id, userId) {
   const doc = await prisma.document.findUnique({
@@ -33,17 +37,57 @@ export async function PATCH(req, { params }) {
   const doc = await getOwnedDocument(params.id, user.id);
   if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const body = await req.json();
-  const data = {};
-  if (typeof body.title === "string" && body.title.trim()) {
-    data.title = body.title.trim().slice(0, 150);
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
-  if (typeof body.pinned === "boolean") data.pinned = body.pinned;
-  if (typeof body.category === "string") data.category = body.category;
-  if (typeof body.subcategory === "string" || body.subcategory === null) data.subcategory = body.subcategory;
-  if (typeof body.customCategory === "string" || body.customCategory === null) data.customCategory = body.customCategory;
-  if (typeof body.expiryDate === "string" || body.expiryDate === null) {
-    data.expiryDate = body.expiryDate ? new Date(body.expiryDate) : null;
+  const body = parsed.data;
+
+  const data = {};
+  if (body.title !== undefined) {
+    if (typeof body.title !== "string" || !body.title.trim()) {
+      return NextResponse.json({ error: "Document title cannot be empty." }, { status: 400 });
+    }
+    data.title = body.title.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_TITLE_LENGTH);
+  }
+  if (body.pinned !== undefined) {
+    if (typeof body.pinned !== "boolean") {
+      return NextResponse.json({ error: "Invalid pinned flag." }, { status: 400 });
+    }
+    data.pinned = body.pinned;
+  }
+  if (body.category !== undefined) {
+    if (!isValidCategoryKey(body.category)) {
+      return NextResponse.json({ error: "Invalid category key." }, { status: 400 });
+    }
+    data.category = body.category;
+  }
+  if (body.subcategory !== undefined) {
+    if (body.subcategory !== null && typeof body.subcategory !== "string") {
+      return NextResponse.json({ error: "Invalid subcategory." }, { status: 400 });
+    }
+    data.subcategory = body.subcategory?.trim()
+      ? body.subcategory.trim().slice(0, MAX_CUSTOM_CATEGORY_LENGTH)
+      : null;
+  }
+  if (body.customCategory !== undefined) {
+    if (body.customCategory !== null && typeof body.customCategory !== "string") {
+      return NextResponse.json({ error: "Invalid custom category." }, { status: 400 });
+    }
+    data.customCategory = body.customCategory?.trim()
+      ? body.customCategory.trim().slice(0, MAX_CUSTOM_CATEGORY_LENGTH)
+      : null;
+  }
+  if (body.expiryDate !== undefined) {
+    const expiryCheck = parseOptionalExpiryDate(body.expiryDate);
+    if (!expiryCheck.ok) {
+      return NextResponse.json({ error: expiryCheck.error }, { status: 400 });
+    }
+    data.expiryDate = expiryCheck.date;
+  }
+
+  if (Object.keys(data).length === 0) {
+    return NextResponse.json({ error: "No valid fields provided for update." }, { status: 400 });
   }
 
   const updated = await prisma.document.update({ where: { id: doc.id }, data });
@@ -57,12 +101,14 @@ export async function DELETE(req, { params }) {
   const doc = await getOwnedDocument(params.id, user.id);
   if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  await prisma.chunk.deleteMany({ where: { documentId: doc.id } });
-  await prisma.documentVersion.deleteMany({ where: { documentId: doc.id } });
-  await prisma.document.delete({ where: { id: doc.id } });
+  await prisma.$transaction([
+    prisma.chunk.deleteMany({ where: { documentId: doc.id } }),
+    prisma.documentVersion.deleteMany({ where: { documentId: doc.id } }),
+    prisma.document.delete({ where: { id: doc.id } }),
+  ]);
 
   for (const v of doc.versions) {
-    await fs.unlink(path.join(UPLOAD_DIR, v.filePath)).catch(() => {});
+    await removeStoredPdf(v.filePath);
   }
 
   return NextResponse.json({ ok: true });

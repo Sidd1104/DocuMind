@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { MAX_NAME_LENGTH, readJsonBody } from "@/lib/validation";
 
 export async function GET() {
   const user = await requireUser().catch(() => null);
@@ -38,19 +39,17 @@ export async function PATCH(req) {
   const user = await requireUser().catch(() => null);
   if (!user) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
 
-  let body;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
 
-  const { name } = body;
+  const { name } = parsed.data;
   if (!name || typeof name !== "string" || name.trim().length === 0) {
     return NextResponse.json({ error: "Name is required." }, { status: 400 });
   }
-  if (name.trim().length > 80) {
-    return NextResponse.json({ error: "Name must be 80 characters or fewer." }, { status: 400 });
+  if (name.trim().length > MAX_NAME_LENGTH) {
+    return NextResponse.json({ error: `Name must be ${MAX_NAME_LENGTH} characters or fewer.` }, { status: 400 });
   }
 
   const updated = await prisma.user.update({
